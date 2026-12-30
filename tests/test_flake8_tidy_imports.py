@@ -778,3 +778,104 @@ def test_I252_relative_import_parents_commandline(flake8_path):
     assert result.out_lines == [
         "./example.py:1:1: I252 Relative imports from parent modules are banned."
     ]
+
+
+def test_I251_attribute_access(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            import foo
+
+            foo.bar
+            """
+        )
+    )
+    result = flake8_path.run_flake8(extra_args=["--banned-modules", "foo.bar = baz"])
+    assert result.out_lines == [
+        "./example.py:3:1: I251 Banned import 'foo.bar' used - baz."
+    ]
+
+
+def test_I251_attribute_access_call(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            import uuid
+
+            uuid.uuid4()
+            """
+        )
+    )
+    result = flake8_path.run_flake8(
+        extra_args=["--banned-modules", "uuid.uuid4 = Use UUIDv7 instead"]
+    )
+    assert result.out_lines == [
+        "./example.py:3:1: I251 Banned import 'uuid.uuid4' used - Use UUIDv7 instead."
+    ]
+
+
+def test_I251_attribute_access_alias(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            import uuid as u
+
+            u.uuid4()
+            """
+        )
+    )
+    result = flake8_path.run_flake8(
+        extra_args=["--banned-modules", "uuid.uuid4 = Use UUIDv7 instead"]
+    )
+    assert result.out_lines == [
+        "./example.py:3:1: I251 Banned import 'uuid.uuid4' used - Use UUIDv7 instead."
+    ]
+
+
+def test_I251_attribute_access_from_import(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            from foo import bar
+
+            bar.baz()
+            """
+        )
+    )
+    result = flake8_path.run_flake8(
+        extra_args=["--banned-modules", "foo.bar.baz = use qux"]
+    )
+    assert result.out_lines == [
+        "./example.py:3:1: I251 Banned import 'foo.bar.baz' used - use qux."
+    ]
+
+
+def test_I251_attribute_access_nested_chain(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            import foo
+
+            foo.bar.baz()
+            """
+        )
+    )
+    result = flake8_path.run_flake8(
+        extra_args=["--banned-modules", "foo.bar = use foo_prime.bar"]
+    )
+    assert result.out_lines == [
+        "./example.py:3:1: I251 Banned import 'foo.bar' used - use foo_prime.bar."
+    ]
+
+
+def test_I251_attribute_access_not_imported(flake8_path):
+    (flake8_path / "example.py").write_text(
+        dedent(
+            """\
+            foo = object()
+            foo.bar
+            """
+        )
+    )
+    result = flake8_path.run_flake8(extra_args=["--banned-modules", "foo.bar = baz"])
+    assert result.out_lines == []

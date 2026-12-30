@@ -95,10 +95,35 @@ class ImportChecker:
     message_I251 = "I251 Banned import '{name}' used - {msg}."
 
     def run(self) -> Generator[tuple[int, int, str, type[Any]]]:
+        self._imported_names: dict[str, str] = {}
+        self._warned_imports: set[str] = set()
+        nested_attributes: set[ast.AST] = set()
+        nodes = list(ast.walk(self.tree))
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        self._imported_names[alias.asname] = alias.name
+                    else:
+                        top_level = alias.name.split(".", 1)[0]
+                        self._imported_names[top_level] = top_level
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    local_name = alias.asname or alias.name
+                    self._imported_names[local_name] = f"{node.module}.{alias.name}"
+            elif isinstance(node, ast.Attribute):
+                nested_attributes.add(node.value)
+
         rule_funcs = (self.rule_I250, self.rule_I251, self.rule_I252)
-        for node in ast.walk(self.tree):
+        for node in nodes:
             for rule_func in rule_funcs:
                 yield from rule_func(node)
+
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and node not in nested_attributes:
+                yield from self.rule_I251_attribute(node)
 
     def rule_I250(self, node: ast.AST) -> Generator[tuple[int, int, str, type[Any]]]:
         if isinstance(node, ast.Import):
@@ -189,7 +214,31 @@ class ImportChecker:
                     continue
                 else:
                     warned.add(module_name)
+                    self._warned_imports.add(module_name)
                 yield (node.lineno, node.col_offset, message, type(self))
+
+    def rule_I251_attribute(
+        self, node: ast.Attribute
+    ) -> Generator[tuple[int, int, str, type[Any]]]:
+        attrs: list[str] = []
+        curr: ast.AST = node
+        while isinstance(curr, ast.Attribute):
+            attrs.append(curr.attr)
+            curr = curr.value
+
+        if not isinstance(curr, ast.Name) or curr.id not in self._imported_names:
+            return
+
+        base = self._imported_names[curr.id]
+        attrs.reverse()
+        for i in range(len(attrs), 0, -1):
+            module_name = f"{base}.{'.'.join(attrs[:i])}"
+            is_banned, msg = self._is_module_banned(module_name)
+            if is_banned:
+                if module_name not in self._warned_imports:
+                    message = self.message_I251.format(name=module_name, msg=msg)
+                    yield (node.lineno, node.col_offset, message, type(self))
+                return
 
     def rule_I252(self, node: ast.AST) -> Generator[tuple[int, int, str, type[Any]]]:
         if self.ban_relative_imports == "":
